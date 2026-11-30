@@ -1,0 +1,67 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Handrail-Terminal",
+  "version": "0.1.0",
+  "identifier": "jp.co.thinkingreed.handrailterminal",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1430",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Handrail-Terminal",
+        "width": 1360,
+        "height": 860,
+        "minWidth": 800,
+        "minHeight": 480
+      }
+    ],
+    "security": {
+      "csp": {
+        "default-src": "'self' ipc: http://ipc.localhost",
+        "connect-src": "'self' ipc: http://ipc.localhost",
+        "img-src": "'self' data: blob:",
+        "style-src": "'self' 'unsafe-inline'",
+        "font-src": "'self' data:",
+        "script-src": "'self'"
+      },
+      "devCsp": null
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDBENDI0MkQyMzUzRjNFQTIKUldTaVBqODEwa0pDRGZiUDR3b1dsQklKTjkxZkpwYmtyVWg3WlhZdXpGSm9rYmwwWjduVng2U0YK",
+      "endpoints": ["https://github.com/thinkingreed-inc/handrail-terminal/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    },
+    "deep-link": {
+      "desktop": { "schemes": ["handrail-terminal"] }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "createUpdaterArtifacts": true,
+    "targets": ["nsis", "msi", "dmg", "app"],
+    "category": "DeveloperTool",
+    "shortDescription": "手順書を見ながら作業し、実行内容を記録する端末",
+    "copyright": "ThinkingReed Co., Ltd.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": { "installMode": "currentUser", "installerHooks": "windows/hooks.nsh" }
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    }
+  }
+}

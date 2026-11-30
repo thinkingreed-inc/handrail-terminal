@@ -1,0 +1,12 @@
+[package]
+name = "handrail-core"
+version = "0.1.0"
+description = "Handrail-Terminal の OS に依存しない処理（asciicast・区切り検出・ssh_config・マスキング・ANSI 除去）"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+base64 = "0.22"
