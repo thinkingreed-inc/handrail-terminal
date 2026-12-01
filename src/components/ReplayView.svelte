@@ -3,6 +3,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { Terminal } from '@xterm/xterm';
   import { api, errorMessage, type LogEntry } from '../lib/api';
+  import { store } from '../lib/store.svelte';
   import { type Cast, type CastEvent, formatDuration, markerLabel, outputUntil, parseCast } from '../lib/cast';
 
   let { entry, onClose }: { entry: LogEntry; onClose: () => void } = $props();
@@ -69,13 +70,12 @@
   }
 
   onMount(async () => {
-    const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
     term = new Terminal({
       fontFamily: "'Cascadia Mono', Menlo, Consolas, 'Noto Sans Mono CJK JP', monospace",
       fontSize: 13,
       scrollback: 20000,
       disableStdin: true,
-      theme: dark ? { background: '#191a1d', foreground: '#e3e5e8' } : { background: '#f3f4f6', foreground: '#1f2328' },
+      theme: store.terminalTheme.theme,
     });
     term.open(host);
     try {
@@ -119,7 +119,7 @@
     {/if}
   </div>
   <div class="content">
-    <div class="screen" bind:this={host}></div>
+    <div class="screen" style:background={store.terminalTheme.theme.background} bind:this={host}></div>
     <aside>
       <div class="head">マーカー</div>
       {#if error}<p class="err">{error}</p>{/if}

@@ -51,7 +51,12 @@
   }
 
   onMount(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => (store.systemDark = media.matches);
+    sync();
+    media.addEventListener('change', sync);
     void store.init();
+    return () => media.removeEventListener('change', sync);
   });
 </script>
 

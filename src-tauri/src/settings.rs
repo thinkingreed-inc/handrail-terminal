@@ -38,6 +38,8 @@ pub struct Settings {
     pub auto_update: bool,
     pub last_update_check: Option<String>,
     pub font_size: u16,
+    /// 端末の配色。`auto` は OS の表示に合わせる。中身は画面側（terminalThemes.ts）で持つ
+    pub terminal_theme: String,
     /// ピン留めした接続先（"source|host"）
     pub pinned_hosts: Vec<String>,
     pub default_shell: Option<String>,
@@ -59,6 +61,7 @@ impl Default for Settings {
             auto_update: true,
             last_update_check: None,
             font_size: 14,
+            terminal_theme: "auto".into(),
             pinned_hosts: Vec::new(),
             default_shell: None,
         }
@@ -131,6 +134,12 @@ pub fn set_settings(
         .map_err(|p| format!("マスキングの正規表現が正しくありません: {p}"))?;
     settings.idle_seconds = settings.idle_seconds.clamp(0.5, 30.0);
     settings.font_size = settings.font_size.clamp(9, 32);
+    let theme = settings.terminal_theme.trim();
+    settings.terminal_theme = if theme.is_empty() || theme.len() > 64 {
+        "auto".into()
+    } else {
+        theme.to_string()
+    };
     // 本体を変えたら、前の本体のトークンは使わない（仕様書 §9.1.6）
     if current.server_url != settings.server_url {
         state
@@ -146,4 +155,26 @@ pub fn set_settings(
     *state.settings.0.lock().unwrap() = settings.clone();
     state.queue.notify();
     Ok(settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_settings_file_gets_auto_terminal_theme() {
+        let s: Settings = serde_json::from_str(r#"{"fontSize":16}"#).unwrap();
+        assert_eq!(s.terminal_theme, "auto");
+        assert_eq!(s.font_size, 16);
+    }
+
+    #[test]
+    fn terminal_theme_round_trips_as_camel_case() {
+        let s = Settings {
+            terminal_theme: "dracula".into(),
+            ..Settings::default()
+        };
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["terminalTheme"], "dracula");
+    }
 }

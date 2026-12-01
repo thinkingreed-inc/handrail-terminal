@@ -34,6 +34,7 @@ import {
   seriousFindings,
   unresolvedVariables,
 } from './procedure';
+import { resolveTerminalTheme, type TerminalThemeDef } from './terminalThemes';
 
 export const RELEASES_URL = 'https://github.com/thinkingreed-inc/handrail-terminal/releases/latest';
 export const isMac = navigator.userAgent.includes('Mac');
@@ -127,6 +128,16 @@ class Store {
   private toastId = 1;
   dialog = $state<DialogState | null>(null);
   complete = $state<CompleteDialog | null>(null);
+
+  /** OS がダーク表示か（端末の配色を「OS に合わせる」にしているときに使う） */
+  systemDark = $state(false);
+  /** 設定画面で選んでいる途中の配色（保存前の見た目の確認用） */
+  previewTheme = $state<string | null>(null);
+
+  /** いまの端末の配色 */
+  get terminalTheme(): TerminalThemeDef {
+    return resolveTerminalTheme(this.previewTheme ?? this.settings?.terminalTheme, this.systemDark);
+  }
 
   view = $state<'main' | 'logs' | 'settings'>('main');
   pickerOpen = $state(false);

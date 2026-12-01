@@ -62,6 +62,8 @@ export type Settings = {
   autoUpdate: boolean;
   lastUpdateCheck: string | null;
   fontSize: number;
+  /** 端末の配色（terminalThemes.ts の id。auto は OS に合わせる） */
+  terminalTheme: string;
   pinnedHosts: string[];
   defaultShell: string | null;
 };

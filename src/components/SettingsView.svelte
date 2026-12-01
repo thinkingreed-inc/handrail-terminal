@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { api, type Settings } from '../lib/api';
   import { store } from '../lib/store.svelte';
+  import { AUTO_THEME, resolveTerminalTheme, TERMINAL_THEMES } from '../lib/terminalThemes';
 
   // svelte-ignore state_referenced_locally
   let s = $state<Settings>(structuredClone($state.snapshot(store.settings) as Settings));
@@ -29,6 +31,14 @@
     await api.queueDiscardFailed();
     store.queue = await api.queueStatus();
   }
+
+  // 選んだ配色は、保存前でも開いている端末で見られるようにする（閉じたら元に戻す）
+  $effect(() => {
+    store.previewTheme = s.terminalTheme ?? AUTO_THEME;
+  });
+  onDestroy(() => (store.previewTheme = null));
+  const preview = $derived(resolveTerminalTheme(s.terminalTheme, store.systemDark).theme);
+  const swatches = $derived([preview.black, preview.red, preview.green, preview.yellow, preview.blue, preview.magenta, preview.cyan, preview.white]);
 
   const serverChanged = $derived(store.settings?.serverUrl !== s.serverUrl);
 </script>
@@ -109,7 +119,23 @@
 
       <h3>表示・アップデート</h3>
       <label class="field inline">
-        <span>文字の大きさ（新しく開いた端末から）</span>
+        <span>端末の配色</span>
+        <select bind:value={s.terminalTheme}>
+          <option value={AUTO_THEME}>OS に合わせる（ライト / ダーク）</option>
+          {#each TERMINAL_THEMES as t (t.id)}
+            <option value={t.id}>{t.label}</option>
+          {/each}
+        </select>
+      </label>
+      <div class="theme-preview" style:background={preview.background} style:color={preview.foreground} aria-hidden="true">
+        <div><span style:color={preview.green}>user@server</span>:<span style:color={preview.blue}>~/work</span>$ ls -l</div>
+        <div><span style:color={preview.red}>error</span> <span style:color={preview.yellow}>warning</span> <span style:color={preview.cyan}>info</span> <span style:color={preview.magenta}>debug</span></div>
+        <div class="swatches">
+          {#each swatches as c, i (i)}<span style:background={c}></span>{/each}
+        </div>
+      </div>
+      <label class="field inline">
+        <span>文字の大きさ</span>
         <input type="number" min="9" max="32" bind:value={s.fontSize} />
       </label>
       <label class="check"><input type="checkbox" bind:checked={s.autoUpdate} /> 起動時にアップデートを確認する</label>
@@ -126,6 +152,25 @@
 </div>
 
 <style>
+  .theme-preview {
+    font-family: 'Cascadia Mono', Menlo, Consolas, 'Noto Sans Mono CJK JP', monospace;
+    font-size: 12px;
+    line-height: 1.6;
+    padding: 8px 10px;
+    margin: 0 0 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+  }
+  .swatches {
+    display: flex;
+    gap: 4px;
+    margin-top: 4px;
+  }
+  .swatches span {
+    width: 18px;
+    height: 12px;
+    border-radius: 2px;
+  }
   h3 {
     font-size: 13px;
     margin: 16px 0 6px;

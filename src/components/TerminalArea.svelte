@@ -19,7 +19,7 @@
       </div>
     {/each}
   </div>
-  <div class="views">
+  <div class="views" style:background={store.terms.length ? store.terminalTheme.theme.background : null}>
     {#each store.terms as t (t.key)}
       <TerminalView term={t} active={t.key === store.activeKey} />
     {/each}
