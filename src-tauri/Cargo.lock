@@ -1638,7 +1638,7 @@ dependencies = [
 
 [[package]]
 name = "handrail-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "regex",
@@ -1648,7 +1648,7 @@ dependencies = [
 
 [[package]]
 name = "handrail-terminal"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",

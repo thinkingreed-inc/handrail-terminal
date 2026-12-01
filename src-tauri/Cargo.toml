@@ -1,6 +1,6 @@
 [package]
 name = "handrail-terminal"
-version = "0.1.0"
+version = "0.1.1"
 description = "手順書を見ながら作業し、実行したコマンドと出力を作業履歴アプリに記録する端末"
 edition = "2021"
 
