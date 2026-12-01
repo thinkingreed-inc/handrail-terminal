@@ -110,7 +110,7 @@ esac
 /// PowerShell 用。プロファイルの読み込み後に prompt 関数を包む
 const PS_INIT: &str = r#"
 [Console]::OutputEncoding=[Console]::InputEncoding=[System.Text.Encoding]::UTF8
-$global:__hrtLastId = $(Get-History -Count 1).Id
+$global:__hrtFirst = $true
 $global:__hrtOrigPrompt = $function:prompt
 function global:prompt {
   $hrtOk = $global:?
@@ -118,7 +118,11 @@ function global:prompt {
   $e = [char]27; $b = [char]7
   $s = ''
   $h = Get-History -Count 1
-  if ($h -and $h.Id -ne $global:__hrtLastId) {
+  # 最初のプロンプト: この初期化そのものが履歴に入っていることがあるので、コマンドとして送らない
+  if ($global:__hrtFirst) {
+    $global:__hrtFirst = $false
+    $global:__hrtLastId = if ($h) { $h.Id } else { $null }
+  } elseif ($h -and $h.Id -ne $global:__hrtLastId) {
     $global:__hrtLastId = $h.Id
     $c = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($h.CommandLine))
     if ($hrtOk) { $ec = 0 } elseif ($hrtCode) { $ec = $hrtCode } else { $ec = 1 }
@@ -161,6 +165,15 @@ mod tests {
             .map(|c| u16::from_le_bytes(*c))
             .collect();
         assert_eq!(String::from_utf16(&units).unwrap(), PS_INIT);
+    }
+
+    /// 最初のプロンプトでは、初期化スクリプトを実行したコマンドとして送らない
+    #[test]
+    fn powershell_skips_first_prompt_history() {
+        assert!(PS_INIT.contains("$global:__hrtFirst = $true"));
+        let first = PS_INIT.find("if ($global:__hrtFirst)").unwrap();
+        let emit = PS_INIT.find("6973;cmd;").unwrap();
+        assert!(first < emit);
     }
 
     #[test]
