@@ -1,6 +1,6 @@
 [package]
 name = "handrail-core"
-version = "0.1.1"
+version = "0.1.2"
 description = "Handrail-Terminal の OS に依存しない処理（asciicast・区切り検出・ssh_config・マスキング・ANSI 除去）"
 edition = "2021"
 publish = false
