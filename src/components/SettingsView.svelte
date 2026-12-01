@@ -119,7 +119,7 @@
 
       <h3>表示・アップデート</h3>
       <label class="field inline">
-        <span>端末の配色</span>
+        <span>配色（アプリ全体と端末）</span>
         <select bind:value={s.terminalTheme}>
           {#each TERMINAL_THEMES as t (t.id)}
             <option value={t.id}>{t.label}{t.id === DEFAULT_THEME ? '（既定）' : ''}</option>

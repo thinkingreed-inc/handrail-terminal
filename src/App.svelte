@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { applyAppPalette } from './lib/terminalThemes';
   import { onMount } from 'svelte';
   import { store } from './lib/store.svelte';
   import RecordingBar from './components/RecordingBar.svelte';
@@ -49,6 +50,11 @@
       else void store.stopRecording();
     }
   }
+
+  // 配色はアプリ全体に当てる（設定画面で選んでいる途中のものも見せる）
+  $effect(() => {
+    applyAppPalette(store.terminalTheme);
+  });
 
   onMount(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');

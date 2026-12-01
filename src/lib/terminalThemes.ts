@@ -117,3 +117,112 @@ export function resolveTerminalTheme(id: string | null | undefined, systemDark: 
   if (id === AUTO_THEME) return byId(systemDark ? 'dark' : 'light');
   return TERMINAL_THEMES.find((t) => t.id === id) ?? byId(DEFAULT_THEME);
 }
+
+// ---------------- アプリ全体の配色 ----------------
+
+/** アプリの CSS 変数（app.css の :root と同じ名前） */
+export type AppPalette = {
+  bg: string;
+  panel: string;
+  'panel-2': string;
+  border: string;
+  text: string;
+  muted: string;
+  accent: string;
+  'accent-text': string;
+  ok: string;
+  warn: string;
+  danger: string;
+  rec: string;
+  pause: string;
+  'term-bg': string;
+  shadow: string;
+};
+
+/** 既定のライト・ダークは、これまでのアプリの配色そのまま */
+const FIXED_PALETTES: Record<string, AppPalette> = {
+  light: {
+    bg: '#f6f7f9', panel: '#ffffff', 'panel-2': '#eef0f4', border: '#d8dce3', text: '#1d2330', muted: '#667085',
+    accent: '#2b5fd9', 'accent-text': '#ffffff', ok: '#1a7f37', warn: '#9a6700', danger: '#c62828',
+    rec: '#d92d2d', pause: '#c98a00', 'term-bg': '#f3f4f6', shadow: '0 8px 28px rgba(16, 24, 40, 0.18)',
+  },
+  dark: {
+    bg: '#15171c', panel: '#1c1f26', 'panel-2': '#252933', border: '#343a46', text: '#e4e7ec', muted: '#98a2b3',
+    accent: '#6b9bff', 'accent-text': '#0d1220', ok: '#4ac26b', warn: '#e3b341', danger: '#ff6b6b',
+    rec: '#e5484d', pause: '#d29922', 'term-bg': '#191a1d', shadow: '0 8px 28px rgba(0, 0, 0, 0.5)',
+  },
+};
+
+function parseHex(c: string): [number, number, number] {
+  const n = Number.parseInt(c.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+/** a と b を t（0〜1、b の割合）で混ぜる */
+export function mix(a: string, b: string, t: number): string {
+  const x = parseHex(a);
+  const y = parseHex(b);
+  return `#${x
+    .map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0'))
+    .join('')}`;
+}
+
+/** 相対輝度（WCAG） */
+export function luminance(c: string): number {
+  const [r, g, b] = parseHex(c).map((v) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** コントラスト比（WCAG、1〜21） */
+export function contrast(a: string, b: string): number {
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+
+/** fg が bg の上で読める（4.5:1 以上）まで、文字色の側へ寄せる。文字色でも足りなければ白か黒へ寄せる */
+function readable(fg: string, bg: string, text: string): string {
+  const target = contrast(text, bg) >= 4.6 ? text : luminance(bg) < 0.18 ? '#ffffff' : '#000000';
+  let c = fg;
+  for (let t = 0.1; contrast(c, bg) < 4.5 && t <= 1.0001; t += 0.1) c = mix(fg, target, t);
+  return c;
+}
+
+/** 配色からアプリ全体の色を作る。パネル・枠線は背景と文字色を混ぜ、強調色は端末の青・緑・黄・赤から取る */
+export function appPalette(def: TerminalThemeDef): AppPalette {
+  const fixed = FIXED_PALETTES[def.id];
+  if (fixed) return fixed;
+  const t = def.theme as Required<Pick<ITheme, 'background' | 'foreground' | 'blue' | 'brightBlue' | 'green' | 'yellow' | 'red'>>;
+  const bgBase = t.background;
+  const text = t.foreground;
+  const panel = def.dark ? mix(bgBase, text, 0.04) : mix(bgBase, '#ffffff', 0.5);
+  const bg = def.dark ? mix(bgBase, '#000000', 0.15) : mix(bgBase, text, 0.03);
+  const accent = readable(def.dark ? t.brightBlue : t.blue, panel, text);
+  return {
+    bg,
+    panel,
+    'panel-2': mix(panel, text, 0.08),
+    border: mix(panel, text, 0.2),
+    text,
+    muted: readable(mix(text, panel, 0.35), panel, text),
+    accent,
+    'accent-text': contrast('#ffffff', accent) >= contrast(bgBase, accent) ? '#ffffff' : bgBase,
+    ok: readable(t.green, panel, text),
+    warn: readable(t.yellow, panel, text),
+    danger: readable(t.red, panel, text),
+    rec: def.dark ? '#e5484d' : '#d92d2d',
+    pause: def.dark ? '#d29922' : '#c98a00',
+    'term-bg': mix(panel, text, 0.05),
+    shadow: def.dark ? '0 8px 28px rgba(0, 0, 0, 0.5)' : '0 8px 28px rgba(16, 24, 40, 0.18)',
+  };
+}
+
+/** アプリ全体に配色を当てる（:root の CSS 変数を上書きする） */
+export function applyAppPalette(def: TerminalThemeDef, root: HTMLElement = document.documentElement) {
+  const p = appPalette(def);
+  for (const [k, v] of Object.entries(p)) root.style.setProperty(`--${k}`, v);
+  root.style.colorScheme = def.dark ? 'dark' : 'light';
+  root.dataset.theme = def.dark ? 'dark' : 'light';
+}
