@@ -196,7 +196,7 @@ pub fn run() {
             pty::pty_write,
             pty::pty_send,
             pty::pty_mark,
-            pty::pty_end_manual,
+            pty::pty_cut,
             pty::pty_resize,
             pty::pty_kill,
             pty::pty_count,

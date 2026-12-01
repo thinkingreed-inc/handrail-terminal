@@ -289,7 +289,7 @@ pub fn pty_spawn(
     let core = Arc::new(Mutex::new(Core {
         log: Some(log),
         start: Instant::now(),
-        seg: Segmenter::new(),
+        seg: Segmenter::with_size(req.rows.max(2), req.cols.max(10)),
         bracketed: false,
         tail: String::new(),
         integration_notified: false,
@@ -399,7 +399,7 @@ pub fn pty_spawn(
             let mut c = core_e.lock().unwrap();
             c.exited = true;
             let t = c.t();
-            let seg = c.seg.end_manual(t);
+            let seg = c.seg.close_all(t);
             c.write_log(|w, t| w.marker(t, &json!({"type": "exit", "code": code})));
             c.log = None;
             seg
@@ -507,13 +507,15 @@ pub fn pty_mark(state: State<'_, AppState>, id: u32, marker: Value) -> Result<()
     Ok(())
 }
 
-/// 手動の区間を閉じる（「✔完了」）。閉じた区間は返り値で返す（イベントでは送らない）
+/// 開いている区間を、ここまでの内容で切り出す（「✔完了」・記録の終了）。
+/// 手動の区間は閉じ、実行中のコマンド（claude など）はここまでの出力を切り出して続きを次の区間にする。
+/// 切り出した区間は返り値で返す（イベントでは送らない）
 #[tauri::command]
-pub fn pty_end_manual(state: State<'_, AppState>, id: u32) -> Result<Option<Segment>, String> {
+pub fn pty_cut(state: State<'_, AppState>, id: u32) -> Result<Option<Segment>, String> {
     let s = session(&state, id)?;
     let mut c = s.core.lock().unwrap();
     let t = c.t();
-    Ok(c.seg.end_manual(t))
+    Ok(c.seg.cut(t))
 }
 
 #[tauri::command]
@@ -530,10 +532,9 @@ pub fn pty_resize(state: State<'_, AppState>, id: u32, cols: u16, rows: u16) -> 
             pixel_height: 0,
         })
         .map_err(|e| e.to_string())?;
-    s.core
-        .lock()
-        .unwrap()
-        .write_log(|w, t| w.resize(t, cols, rows));
+    let mut c = s.core.lock().unwrap();
+    c.seg.resize(rows, cols);
+    c.write_log(|w, t| w.resize(t, cols, rows));
     Ok(())
 }
 

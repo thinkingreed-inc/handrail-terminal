@@ -6,15 +6,19 @@
 //!    D;<終了コード>=終了）と、Handrail 独自の OSC 6973（`cmd;<base64 のコマンド文字列>`）を読む。
 //! 2. 手動（フォールバック）: 「▶実行」で区間を始め、次の実行・完了ボタン・一定時間の無出力 +
 //!    プロンプトらしき行で区間を閉じる。終了コードは取れない。
+//!
+//! 区間の出力は仮想端末（[`crate::capture`]）に描いてからテキストにする。claude のように画面を
+//! 描き直すアプリでも、人が見たとおりの内容になる。
+//!
+//! claude・ssh のように長く動き続けるコマンドは、終わるまで区間が閉じない。記録の終了や「✔完了」の
+//! ときは [`Segmenter::cut`] でそこまでの内容を区間として切り出す（`partial`）。続きは次の区間になる
+//! （`continued`）。
 
 use base64::Engine;
 use regex::Regex;
 use serde::Serialize;
 
-use crate::ansi;
-
-/// 1 区間に溜める出力の上限（生のバイト数）。超えた分は捨てて `truncated` にする
-pub const MAX_RAW_OUTPUT: usize = 1024 * 1024;
+use crate::capture::Capture;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +42,10 @@ pub struct Segment {
     pub started_at: f64,
     pub ended_at: f64,
     pub source: SegmentSource,
+    /// コマンドの実行中に切り出した（まだ終わっていない）
+    pub partial: bool,
+    /// 前に切り出した区間の続き
+    pub continued: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +86,13 @@ fn parse_osc(body: &str) -> Option<Osc> {
     None
 }
 
+/// 先頭の 1 行（コマンドのエコーバック）を除く
+fn drop_first_line(text: &str) -> String {
+    text.split_once('\n')
+        .map(|(_, b)| b.to_string())
+        .unwrap_or_default()
+}
+
 pub struct Segmenter {
     state: State,
     /// シェル統合の OSC を一度でも見たか
@@ -85,9 +100,12 @@ pub struct Segmenter {
     /// C（実行開始）を一度でも見たか。見ていないシェル（PowerShell）は B〜D を出力とみなす
     saw_exec: bool,
     command: Option<String>,
-    raw: String,
-    truncated: bool,
+    cap: Capture,
+    rows: u16,
+    cols: u16,
     started_at: f64,
+    /// いまの区間は、切り出した区間の続きか
+    continued: bool,
     /// 手動の区間を記録中か
     manual: bool,
     last_output_at: f64,
@@ -103,18 +121,32 @@ impl Default for Segmenter {
 
 impl Segmenter {
     pub fn new() -> Self {
+        Self::with_size(24, 80)
+    }
+
+    /// 端末の大きさ（行・桁）を指定して作る。区間の出力はこの大きさの画面に描く
+    pub fn with_size(rows: u16, cols: u16) -> Self {
         Self {
             state: State::Idle,
             integration: false,
             saw_exec: false,
             command: None,
-            raw: String::new(),
-            truncated: false,
+            cap: Capture::new(rows, cols),
+            rows,
+            cols,
             started_at: 0.0,
+            continued: false,
             manual: false,
             last_output_at: 0.0,
             carry: String::new(),
         }
+    }
+
+    /// 端末の大きさが変わった
+    pub fn resize(&mut self, rows: u16, cols: u16) {
+        self.rows = rows;
+        self.cols = cols;
+        self.cap.resize(rows, cols);
     }
 
     /// シェル統合が働いているか（働いていなければ「▶実行」時に手動の区間を始める）
@@ -127,20 +159,14 @@ impl Segmenter {
         self.manual
     }
 
+    /// コマンドの実行中か（シェル統合で C〜D の間、または手動の区間）
+    pub fn running(&self) -> bool {
+        self.manual || self.state == State::Running
+    }
+
     fn push_raw(&mut self, s: &str) {
-        if s.is_empty() {
-            return;
-        }
-        let room = MAX_RAW_OUTPUT.saturating_sub(self.raw.len());
-        if s.len() <= room {
-            self.raw.push_str(s);
-        } else {
-            let mut cut = room;
-            while cut > 0 && !s.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            self.raw.push_str(&s[..cut]);
-            self.truncated = true;
+        if !s.is_empty() {
+            self.cap.process(s);
         }
     }
 
@@ -245,6 +271,7 @@ impl Segmenter {
                 self.manual = false;
                 self.state = State::Input;
                 self.reset(t);
+                self.continued = false;
                 self.command = None;
                 None
             }
@@ -253,6 +280,7 @@ impl Segmenter {
                 self.manual = false;
                 self.state = State::Running;
                 self.reset(t);
+                self.continued = false;
                 None
             }
             Osc::Command(c) => {
@@ -264,14 +292,16 @@ impl Segmenter {
                     State::Running => self.finish(t, code, SegmentSource::Integration),
                     // C を出さないシェル: 入力の行（エコーバック）を除いた残りが出力
                     State::Input if !self.saw_exec => {
-                        let raw = std::mem::take(&mut self.raw);
-                        let plain = ansi::strip(&raw);
-                        let body = plain
-                            .split_once('\n')
-                            .map(|(_, b)| b.to_string())
-                            .unwrap_or_default();
-                        self.raw = body;
-                        self.finish_plain(t, code, SegmentSource::Integration)
+                        let output = drop_first_line(&self.cap.text());
+                        let truncated = self.cap.omitted();
+                        self.close(
+                            t,
+                            output,
+                            truncated,
+                            code,
+                            SegmentSource::Integration,
+                            false,
+                        )
                     }
                     _ => None,
                 };
@@ -284,31 +314,37 @@ impl Segmenter {
 
     /// 出力の溜まりを空にする。コマンド文字列は残す（zsh は C の直前にコマンドを送るため）
     fn reset(&mut self, t: f64) {
-        self.raw.clear();
-        self.truncated = false;
+        self.cap = Capture::new(self.rows, self.cols);
         self.started_at = t;
     }
 
     fn finish(&mut self, t: f64, code: Option<i32>, source: SegmentSource) -> Option<Segment> {
-        let raw = std::mem::take(&mut self.raw);
-        self.raw = ansi::strip(&raw);
-        self.finish_plain(t, code, source)
+        let output = self.cap.text();
+        let truncated = self.cap.omitted();
+        self.close(t, output, truncated, code, source, false)
     }
 
-    /// `self.raw` がすでに制御シーケンスを除いたものとして区間を閉じる
-    fn finish_plain(
+    /// 区間を閉じる。コマンドも出力もなければ区間にしない
+    fn close(
         &mut self,
         t: f64,
+        output: String,
+        truncated: bool,
         code: Option<i32>,
         source: SegmentSource,
+        partial: bool,
     ) -> Option<Segment> {
-        let output = std::mem::take(&mut self.raw).trim_matches('\n').to_string();
-        let command = self
-            .command
-            .take()
-            .map(|c| c.trim().to_string())
-            .filter(|c| !c.is_empty());
-        let truncated = std::mem::replace(&mut self.truncated, false);
+        let output = output.trim_matches('\n').to_string();
+        let command = if partial {
+            self.command.clone()
+        } else {
+            self.command.take()
+        }
+        .map(|c| c.trim().to_string())
+        .filter(|c| !c.is_empty());
+        let continued = std::mem::replace(&mut self.continued, partial);
+        let started_at = self.started_at;
+        self.reset(t);
         if command.is_none() && output.trim().is_empty() {
             return None;
         }
@@ -317,10 +353,39 @@ impl Segmenter {
             output,
             truncated,
             exit_code: code,
-            started_at: self.started_at,
+            started_at,
             ended_at: t,
             source,
+            partial,
+            continued,
         })
+    }
+
+    /// 実行中のコマンドの、ここまでの出力を区間として切り出す（記録の終了・「✔完了」のとき）。
+    /// コマンドはそのまま動き続け、続きの出力は次の区間（`continued`）になる。
+    /// 手動の区間は、これまでどおり閉じる（`end_manual`）。
+    pub fn cut(&mut self, t: f64) -> Option<Segment> {
+        if self.manual {
+            return self.end_manual(t);
+        }
+        if self.state != State::Running || self.cap.is_empty() && self.continued {
+            return None;
+        }
+        let output = self.cap.text();
+        let truncated = self.cap.omitted();
+        self.close(t, output, truncated, None, SegmentSource::Integration, true)
+    }
+
+    /// 端末が終わった。開いている区間をすべて閉じる
+    pub fn close_all(&mut self, t: f64) -> Option<Segment> {
+        if self.manual {
+            return self.end_manual(t);
+        }
+        if self.state != State::Running {
+            return None;
+        }
+        self.state = State::Idle;
+        self.finish(t, None, SegmentSource::Integration)
     }
 
     /// 「▶実行」で手動の区間を始める。記録中の手動の区間があれば閉じて返す。
@@ -331,11 +396,23 @@ impl Segmenter {
         }
         let prev = self.end_manual(t);
         self.manual = true;
-        self.raw.clear();
-        self.truncated = false;
-        self.started_at = t;
+        self.reset(t);
+        self.continued = false;
         self.command = Some(command.to_string());
         prev
+    }
+
+    /// 送ったコマンドのエコーバック（先頭行）を除く
+    fn without_echo(&self, text: String) -> String {
+        if let Some(cmd) = self.command.as_deref() {
+            let first_cmd_line = cmd.lines().next().unwrap_or("").trim();
+            if let Some((first, rest)) = text.split_once('\n') {
+                if !first_cmd_line.is_empty() && first.trim_end().ends_with(first_cmd_line) {
+                    return rest.to_string();
+                }
+            }
+        }
+        text
     }
 
     /// 手動の区間を閉じる（完了ボタン・次の実行）
@@ -344,19 +421,9 @@ impl Segmenter {
             return None;
         }
         self.manual = false;
-        let raw = std::mem::take(&mut self.raw);
-        let mut plain = ansi::strip(&raw);
-        // 送ったコマンドのエコーバック（先頭行）は出力に含めない
-        if let Some(cmd) = self.command.as_deref() {
-            let first_cmd_line = cmd.lines().next().unwrap_or("").trim();
-            if let Some((first, rest)) = plain.split_once('\n') {
-                if !first_cmd_line.is_empty() && first.trim_end().ends_with(first_cmd_line) {
-                    plain = rest.to_string();
-                }
-            }
-        }
-        self.raw = plain;
-        self.finish_plain(t, None, SegmentSource::Manual)
+        let output = self.without_echo(self.cap.text());
+        let truncated = self.cap.omitted();
+        self.close(t, output, truncated, None, SegmentSource::Manual, false)
     }
 
     /// 手動の区間で、`idle_secs` 秒以上出力がなく、最後の行がプロンプトらしければ閉じる。
@@ -365,16 +432,20 @@ impl Segmenter {
         if !self.manual || t - self.last_output_at < idle_secs {
             return None;
         }
-        let plain = ansi::strip(&self.raw);
-        let trimmed = plain.trim_end_matches('\n');
-        let last = trimmed.rsplit('\n').next().unwrap_or("");
+        let (last, multi) = self.cap.last_line();
         // 送った直後でまだ何も出ていない（エコーバックのみ）なら待つ
-        if !trimmed.contains('\n') || !prompt.is_match(last) {
+        if !multi || !prompt.is_match(&last) {
             return None;
         }
-        // end_manual は raw の制御シーケンスを除くが、除去済みのものを渡しても結果は同じ
-        self.raw = trimmed[..trimmed.len() - last.len()].to_string();
-        self.end_manual(t)
+        let text = self.cap.text();
+        let body = text
+            .rsplit_once('\n')
+            .map(|(b, _)| b.to_string())
+            .unwrap_or_default();
+        self.manual = false;
+        let output = self.without_echo(body);
+        let truncated = self.cap.omitted();
+        self.close(t, output, truncated, None, SegmentSource::Manual, false)
     }
 }
 
@@ -539,19 +610,112 @@ mod tests {
 
     #[test]
     fn output_limit_sets_truncated() {
+        use crate::capture::{HEAD_BYTES, OMITTED, TAIL_BYTES};
         let mut s = Segmenter::new();
         s.feed(0.0, &format!("{}$ {}", a(), b()));
         s.feed(1.0, c());
-        let big = "あ".repeat(MAX_RAW_OUTPUT / 3 + 10);
-        s.feed(1.1, &big);
+        let line = format!("{}\r\n", "あ".repeat(20));
+        let n = (HEAD_BYTES + TAIL_BYTES) / 60 + 1000;
+        for _ in 0..n / 100 {
+            s.feed(1.1, &line.repeat(100));
+        }
+        s.feed(1.2, "最後の行\r\n");
         let segs = s.feed(2.0, &d(0));
         assert!(segs[0].truncated);
-        assert!(segs[0].output.len() <= MAX_RAW_OUTPUT);
+        assert!(segs[0].output.contains(OMITTED));
+        assert!(segs[0].output.ends_with("最後の行"));
         // 次の区間には持ち越さない
         s.feed(2.1, &format!("{}$ {}", a(), b()));
         s.feed(3.0, &format!("{}x\r\n", c()));
         let segs = s.feed(4.0, &d(0));
         assert!(!segs[0].truncated);
+        assert_eq!(segs[0].output, "x");
+    }
+
+    /// claude のように画面を描き直すアプリでも、最後に見えていた内容が出力になる
+    #[test]
+    fn tui_redraws_are_rendered() {
+        let mut s = Segmenter::with_size(10, 60);
+        s.feed(0.0, &format!("{}$ {}", a(), b()));
+        s.feed(1.0, &format!("claude\r\n{}", c()));
+        s.feed(1.1, "> こんにちは\r\n\r\n");
+        s.feed(1.2, "✻ 考え中…\r\n");
+        // 状態の行を消して、回答を描く
+        s.feed(1.5, "\x1b[1A\x1b[2K● こんにちは！何をしましょうか？\r\n");
+        let segs = s.feed(3.0, &format!("{}{}{}$ {}", cmd("claude"), d(0), a(), b()));
+        assert_eq!(segs.len(), 1);
+        assert_eq!(segs[0].command.as_deref(), Some("claude"));
+        assert_eq!(
+            segs[0].output,
+            "> こんにちは\n\n● こんにちは！何をしましょうか？"
+        );
+        assert!(!segs[0].output.contains("考え中"));
+    }
+
+    /// 実行中のコマンドを切り出すと、そこまでが partial になり、続きは continued になる
+    #[test]
+    fn cut_while_running_then_continue() {
+        let mut s = Segmenter::new();
+        s.feed(0.0, &format!("{}$ {}", a(), b()));
+        s.feed(1.0, &format!("{}{}", cmd("claude"), c()));
+        s.feed(1.5, "1 回目の回答\r\n");
+        let first = s.cut(2.0).unwrap();
+        assert!(first.partial);
+        assert!(!first.continued);
+        assert_eq!(first.command.as_deref(), Some("claude"));
+        assert_eq!(first.output, "1 回目の回答");
+        assert_eq!(first.exit_code, None);
+        assert!(s.running());
+        // 出力がないまま、もう一度切り出しても区間にしない
+        assert!(s.cut(2.5).is_none());
+        s.feed(3.0, "2 回目の回答\r\n");
+        let segs = s.feed(4.0, &format!("{}{}$ {}", d(0), a(), b()));
+        assert_eq!(segs.len(), 1);
+        assert!(!segs[0].partial);
+        assert!(segs[0].continued);
+        assert_eq!(segs[0].command.as_deref(), Some("claude"));
+        assert_eq!(segs[0].output, "2 回目の回答");
+        assert_eq!(segs[0].exit_code, Some(0));
+        assert_eq!(segs[0].started_at, 2.0);
+        // 次のコマンドは続きではない
+        s.feed(5.0, &format!("{}{}", cmd("ls"), c()));
+        s.feed(5.1, "a\r\n");
+        let segs = s.feed(6.0, &d(0));
+        assert!(!segs[0].continued);
+    }
+
+    /// 実行中でなければ切り出さない
+    #[test]
+    fn cut_when_idle_returns_none() {
+        let mut s = Segmenter::new();
+        s.feed(0.0, &format!("{}$ {}", a(), b()));
+        assert!(s.cut(1.0).is_none());
+        assert!(!s.running());
+    }
+
+    /// 端末が終わったときは、実行中の区間を閉じる
+    #[test]
+    fn close_all_closes_running_segment() {
+        let mut s = Segmenter::new();
+        s.feed(0.0, &format!("{}$ {}", a(), b()));
+        s.feed(1.0, &format!("{}{}", cmd("claude"), c()));
+        s.feed(1.5, "途中まで\r\n");
+        let seg = s.close_all(2.0).unwrap();
+        assert!(!seg.partial);
+        assert_eq!(seg.output, "途中まで");
+        assert!(!s.running());
+        assert!(s.close_all(3.0).is_none());
+    }
+
+    #[test]
+    fn segment_serializes_partial_flags_in_camel_case() {
+        let mut s = Segmenter::new();
+        s.feed(0.0, &format!("{}$ {}", a(), b()));
+        s.feed(1.0, &format!("{}{}x\r\n", cmd("x"), c()));
+        let v = serde_json::to_value(s.cut(2.0).unwrap()).unwrap();
+        assert_eq!(v["partial"], true);
+        assert_eq!(v["continued"], false);
+        assert_eq!(v["exitCode"], serde_json::Value::Null);
     }
 
     // ---- 手動（シェル統合なし） ----
@@ -565,7 +729,7 @@ mod tests {
         s.feed(1.1, "uptime\r\n 10:00 up 3 days\r\nweb01$ ");
         let seg = s.end_manual(5.0).unwrap();
         assert_eq!(seg.command.as_deref(), Some("uptime"));
-        assert_eq!(seg.output, " 10:00 up 3 days\nweb01$ ");
+        assert_eq!(seg.output, " 10:00 up 3 days\nweb01$");
         assert_eq!(seg.exit_code, None);
         assert_eq!(seg.source, SegmentSource::Manual);
         assert!(!s.manual_active());

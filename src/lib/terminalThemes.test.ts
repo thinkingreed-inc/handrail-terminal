@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AUTO_THEME, resolveTerminalTheme, TERMINAL_THEMES } from './terminalThemes';
+import { AUTO_THEME, DEFAULT_THEME, resolveTerminalTheme, TERMINAL_THEMES } from './terminalThemes';
 
 const HEX = /^#[0-9a-f]{6}$/;
 const KEYS = [
@@ -19,9 +19,10 @@ describe('resolveTerminalTheme', () => {
     expect(resolveTerminalTheme('dracula', false).id).toBe('dracula');
   });
 
-  it('知らない id・未設定は auto と同じ扱い', () => {
-    expect(resolveTerminalTheme('no-such-theme', true).id).toBe('dark');
-    expect(resolveTerminalTheme(undefined, false).id).toBe('light');
+  it('知らない id・未設定は、OS の配色に関係なく既定のダーク', () => {
+    expect(DEFAULT_THEME).toBe('dark');
+    expect(resolveTerminalTheme('no-such-theme', false).id).toBe('dark');
+    expect(resolveTerminalTheme(undefined, false).id).toBe('dark');
     expect(resolveTerminalTheme(null, true).id).toBe('dark');
   });
 });

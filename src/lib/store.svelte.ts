@@ -454,10 +454,13 @@ class Store {
   }
 
   /** 区切られた出力 */
-  private onSegment(term: Term, seg: Segment) {
-    const pend = matchPending(term.pending, seg);
+  private onSegment(term: Term, seg: Segment, fallbackStepId: string | null = null) {
+    // 切り出した区間の続き（claude などの長いコマンド）は、前の部分と同じステップにする
+    const prev = seg.continued ? [...this.records].reverse().find((r) => r.termKey === term.key && r.command === seg.command) : undefined;
+    const pend = prev ? null : matchPending(term.pending, seg);
     if (pend) term.pending.shift();
     if (this.recording !== 'on' || !term.clientSessionId || term.excluded) return;
+    const stepId = prev ? prev.stepId : (pend?.stepId ?? fallbackStepId);
     const started = this.recordingStartedAt ?? Date.now();
     // ログ時刻（端末の起動からの秒数）は実時刻と直接は結べないので、届いた時刻を基準にする
     const endedAt = new Date();
@@ -466,14 +469,14 @@ class Store {
       key: uuid(),
       termKey: term.key,
       clientSessionId: term.clientSessionId,
-      stepId: pend?.stepId ?? null,
+      stepId,
       command: seg.command ?? pend?.command ?? null,
       output: seg.output,
       truncated: seg.truncated,
       exitCode: seg.exitCode,
       startedAt: (startedAt.getTime() < started ? new Date(started) : startedAt).toISOString(),
       endedAt: endedAt.toISOString(),
-      source: pend ? 'BUTTON' : 'TYPED',
+      source: prev ? prev.source : pend ? 'BUTTON' : 'TYPED',
       logOffset: seg.startedAt,
     };
     this.records.push(rec);
@@ -515,11 +518,12 @@ class Store {
       this.toast('本体に記録するには、先に「記録開始」を押してください', 'error');
       return;
     }
-    // 手動の区間が開いていれば閉じて、このステップの出力にする
+    // 開いている区間（手動の区間や、claude など実行中のコマンド）は、ここまでの内容で切り出して
+    // このステップの出力にする
     const term = this.targetTermFor(step.id);
-    if (term?.ptyId != null && !term.exited && term.pending.some((p) => p.stepId === step.id)) {
-      const seg = await api.ptyEndManual(term.ptyId).catch(() => null);
-      if (seg) this.onSegment(term, seg);
+    if (term?.ptyId != null && !term.exited) {
+      const seg = await api.ptyCut(term.ptyId).catch(() => null);
+      if (seg) this.onSegment(term, seg, step.id);
     }
     const records = this.stepRecords(step.id);
     const clientSessionId = records.at(-1)?.clientSessionId ?? term?.clientSessionId ?? this.terms.find((t) => t.clientSessionId)?.clientSessionId ?? null;
@@ -635,11 +639,22 @@ class Store {
   }
 
   async stopRecording() {
+    // 実行中のコマンド（claude など）の、ここまでの内容を記録してから止める
+    if (this.recording === 'on') await this.cutRunning();
     for (const t of this.terms) await this.detachSession(t);
     this.recording = 'off';
     this.recordingStartedAt = null;
     await this.updateIndicator();
     void this.maybeInstallDeferredUpdate();
+  }
+
+  /** 記録中の端末で開いている区間を、ここまでの内容で切り出して記録する */
+  private async cutRunning() {
+    for (const t of this.terms) {
+      if (t.ptyId === null || t.exited || !t.clientSessionId || t.excluded) continue;
+      const seg = await api.ptyCut(t.ptyId).catch(() => null);
+      if (seg) this.onSegment(t, seg);
+    }
   }
 
   async setExcluded(term: Term, excluded: boolean) {

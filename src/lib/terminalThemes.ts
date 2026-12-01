@@ -20,8 +20,10 @@ const githubDark: ITheme = {
   brightBlack: '#6e7681', brightRed: '#ffa198', brightGreen: '#56d364', brightYellow: '#e3b341', brightBlue: '#79c0ff', brightMagenta: '#d2a8ff', brightCyan: '#56d4dd', brightWhite: '#f0f6fc',
 };
 
-/** OS の配色に合わせる（既定） */
+/** OS の配色に合わせる */
 export const AUTO_THEME = 'auto';
+/** 既定の配色 */
+export const DEFAULT_THEME = 'dark';
 
 export const TERMINAL_THEMES: TerminalThemeDef[] = [
   { id: 'light', label: 'ライト', dark: false, theme: githubLight },
@@ -108,9 +110,10 @@ export const TERMINAL_THEMES: TerminalThemeDef[] = [
   },
 ];
 
-/** 設定の id から配色を決める。auto や知らない id は OS の配色に合わせる */
+const byId = (id: string) => TERMINAL_THEMES.find((t) => t.id === id) as TerminalThemeDef;
+
+/** 設定の id から配色を決める。auto は OS の配色に合わせ、未設定・知らない id は既定（ダーク） */
 export function resolveTerminalTheme(id: string | null | undefined, systemDark: boolean): TerminalThemeDef {
-  const found = TERMINAL_THEMES.find((t) => t.id === id);
-  if (found) return found;
-  return TERMINAL_THEMES.find((t) => t.id === (systemDark ? 'dark' : 'light')) as TerminalThemeDef;
+  if (id === AUTO_THEME) return byId(systemDark ? 'dark' : 'light');
+  return TERMINAL_THEMES.find((t) => t.id === id) ?? byId(DEFAULT_THEME);
 }

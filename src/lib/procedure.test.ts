@@ -122,6 +122,8 @@ describe('matchPending', () => {
     startedAt,
     endedAt: startedAt + 1,
     source,
+    partial: false,
+    continued: false,
   });
   it('送った後に始まった区間を割り当てる', () => {
     const p = [{ stepId: 's1', command: 'x', t: 10 }];

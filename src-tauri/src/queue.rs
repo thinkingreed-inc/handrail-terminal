@@ -131,20 +131,26 @@ enum Outcome {
     Fatal(String),
 }
 
-/// 文字境界を保って `max` バイト以下に切り詰める
-pub fn truncate_bytes(s: &str, max: usize) -> (String, bool) {
+const TRUNCATED_NOTE: &str =
+    "\n…（64KB を超えたため途中を省略しました。全文は Handrail-Terminal のログを参照してください）…\n";
+
+/// 文字境界を保って、先頭 1/4 と末尾を残し、間に `note` を入れて `max` バイト以下にする。
+/// 長い出力は終わりのほうに結果があることが多いため、末尾を多めに残す
+pub fn truncate_head_tail(s: &str, max: usize, note: &str) -> (String, bool) {
     if s.len() <= max {
         return (s.to_string(), false);
     }
-    let mut cut = max;
-    while cut > 0 && !s.is_char_boundary(cut) {
-        cut -= 1;
+    let budget = max.saturating_sub(note.len());
+    let mut head = budget / 4;
+    while head > 0 && !s.is_char_boundary(head) {
+        head -= 1;
     }
-    (s[..cut].to_string(), true)
+    let mut tail = s.len() - (budget - head);
+    while tail < s.len() && !s.is_char_boundary(tail) {
+        tail += 1;
+    }
+    (format!("{}{note}{}", &s[..head], &s[tail..]), true)
 }
-
-const TRUNCATED_NOTE: &str =
-    "\n…（64KB を超えたため省略しました。全文は Handrail-Terminal のログを参照してください）";
 
 /// マスキングと切り詰めをする
 pub fn sanitize_job(job: &mut Job, mask: &dyn Fn(&str) -> String) {
@@ -160,7 +166,7 @@ pub fn sanitize_job(job: &mut Job, mask: &dyn Fn(&str) -> String) {
                 mask_field(r, "command");
                 mask_field(r, "output");
                 if let Some(out) = r.get("output").and_then(Value::as_str) {
-                    let (t, cut) = truncate_bytes(out, MAX_TEXT_BYTES);
+                    let (t, cut) = truncate_head_tail(out, MAX_TEXT_BYTES, TRUNCATED_NOTE);
                     if cut {
                         r["output"] = Value::String(t);
                         r["outputTruncated"] = Value::Bool(true);
@@ -171,9 +177,9 @@ pub fn sanitize_job(job: &mut Job, mask: &dyn Fn(&str) -> String) {
         Job::StepUpdate { body, .. } => {
             mask_field(body, "result");
             if let Some(res) = body.get("result").and_then(Value::as_str) {
-                let (t, cut) = truncate_bytes(res, MAX_TEXT_BYTES - TRUNCATED_NOTE.len());
+                let (t, cut) = truncate_head_tail(res, MAX_TEXT_BYTES, TRUNCATED_NOTE);
                 if cut {
-                    body["result"] = Value::String(format!("{t}{TRUNCATED_NOTE}"));
+                    body["result"] = Value::String(t);
                 }
             }
             if let Some(irr) = body.get_mut("irregular") {
@@ -563,13 +569,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn truncate_keeps_char_boundary() {
-        let (t, cut) = truncate_bytes("あいう", 4);
-        assert_eq!(t, "あ");
+    fn truncate_head_tail_keeps_both_ends() {
+        let s = format!("HEAD{}TAIL", "あ".repeat(1000));
+        let (t, cut) = truncate_head_tail(&s, 200, "[略]");
         assert!(cut);
-        let (t, cut) = truncate_bytes("abc", 3);
-        assert_eq!(t, "abc");
-        assert!(!cut);
+        assert!(t.len() <= 200);
+        assert!(t.starts_with("HEAD"));
+        assert!(t.ends_with("TAIL"));
+        assert!(t.contains("[略]"));
+        // 末尾のほうを多く残す
+        let (h, r) = t.split_once("[略]").unwrap();
+        assert!(r.len() > h.len());
+        let (t, cut) = truncate_head_tail("short", 200, "[略]");
+        assert_eq!((t.as_str(), cut), ("short", false));
     }
 
     #[test]
@@ -587,6 +599,7 @@ mod tests {
         assert_eq!(records[0]["command"], "echo ***");
         let out = records[0]["output"].as_str().unwrap();
         assert!(out.starts_with("*** "));
+        assert!(out.contains("途中を省略"));
         assert!(out.len() <= MAX_TEXT_BYTES);
         assert_eq!(records[0]["outputTruncated"], true);
     }
@@ -613,7 +626,7 @@ mod tests {
         let mut job = Job::StepUpdate {
             client_session_id: "c".into(),
             step_id: "s".into(),
-            body: json!({"result": "y".repeat(MAX_TEXT_BYTES + 10)}),
+            body: json!({"result": format!("START{}END", "y".repeat(MAX_TEXT_BYTES + 10))}),
         };
         sanitize_job(&mut job, &|s| s.to_string());
         let Job::StepUpdate { body, .. } = job else {
@@ -621,7 +634,10 @@ mod tests {
         };
         let r = body["result"].as_str().unwrap();
         assert!(r.len() <= MAX_TEXT_BYTES);
-        assert!(r.ends_with("参照してください）"));
+        // 先頭と末尾を残し、間に省略の注記を入れる
+        assert!(r.starts_with("START"));
+        assert!(r.ends_with("END"));
+        assert!(r.contains("参照してください）"));
     }
 
     #[test]

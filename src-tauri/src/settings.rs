@@ -38,7 +38,7 @@ pub struct Settings {
     pub auto_update: bool,
     pub last_update_check: Option<String>,
     pub font_size: u16,
-    /// 端末の配色。`auto` は OS の表示に合わせる。中身は画面側（terminalThemes.ts）で持つ
+    /// 端末の配色。既定は `dark`。`auto` は OS の表示に合わせる。中身は画面側（terminalThemes.ts）で持つ
     pub terminal_theme: String,
     /// ピン留めした接続先（"source|host"）
     pub pinned_hosts: Vec<String>,
@@ -61,7 +61,7 @@ impl Default for Settings {
             auto_update: true,
             last_update_check: None,
             font_size: 14,
-            terminal_theme: "auto".into(),
+            terminal_theme: "dark".into(),
             pinned_hosts: Vec::new(),
             default_shell: None,
         }
@@ -136,7 +136,7 @@ pub fn set_settings(
     settings.font_size = settings.font_size.clamp(9, 32);
     let theme = settings.terminal_theme.trim();
     settings.terminal_theme = if theme.is_empty() || theme.len() > 64 {
-        "auto".into()
+        "dark".into()
     } else {
         theme.to_string()
     };
@@ -162,9 +162,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn old_settings_file_gets_auto_terminal_theme() {
+    fn old_settings_file_gets_dark_terminal_theme() {
         let s: Settings = serde_json::from_str(r#"{"fontSize":16}"#).unwrap();
-        assert_eq!(s.terminal_theme, "auto");
+        assert_eq!(s.terminal_theme, "dark");
         assert_eq!(s.font_size, 16);
     }
 

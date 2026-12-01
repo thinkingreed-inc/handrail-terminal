@@ -31,6 +31,10 @@ export type Segment = {
   startedAt: number;
   endedAt: number;
   source: 'integration' | 'manual';
+  /** コマンドの実行中に切り出した（claude など、まだ終わっていない） */
+  partial: boolean;
+  /** 前に切り出した区間の続き */
+  continued: boolean;
 };
 
 export type PtyEvent =
@@ -198,7 +202,7 @@ export const api = {
   ptySend: (id: number, text: string, enter: boolean, marker: unknown) =>
     invoke<{ integration: boolean; t: number }>('pty_send', { id, text, enter, marker }),
   ptyMark: (id: number, marker: unknown) => invoke<void>('pty_mark', { id, marker }),
-  ptyEndManual: (id: number) => invoke<Segment | null>('pty_end_manual', { id }),
+  ptyCut: (id: number) => invoke<Segment | null>('pty_cut', { id }),
   ptyResize: (id: number, cols: number, rows: number) => invoke<void>('pty_resize', { id, cols, rows }),
   ptyKill: (id: number) => invoke<void>('pty_kill', { id }),
   ptyCount: () => invoke<number>('pty_count'),

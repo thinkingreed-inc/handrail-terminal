@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte';
   import { api, type Settings } from '../lib/api';
   import { store } from '../lib/store.svelte';
-  import { AUTO_THEME, resolveTerminalTheme, TERMINAL_THEMES } from '../lib/terminalThemes';
+  import { DEFAULT_THEME, AUTO_THEME, resolveTerminalTheme, TERMINAL_THEMES } from '../lib/terminalThemes';
 
   // svelte-ignore state_referenced_locally
   let s = $state<Settings>(structuredClone($state.snapshot(store.settings) as Settings));
@@ -34,7 +34,7 @@
 
   // 選んだ配色は、保存前でも開いている端末で見られるようにする（閉じたら元に戻す）
   $effect(() => {
-    store.previewTheme = s.terminalTheme ?? AUTO_THEME;
+    store.previewTheme = s.terminalTheme ?? DEFAULT_THEME;
   });
   onDestroy(() => (store.previewTheme = null));
   const preview = $derived(resolveTerminalTheme(s.terminalTheme, store.systemDark).theme);
@@ -121,10 +121,10 @@
       <label class="field inline">
         <span>端末の配色</span>
         <select bind:value={s.terminalTheme}>
-          <option value={AUTO_THEME}>OS に合わせる（ライト / ダーク）</option>
           {#each TERMINAL_THEMES as t (t.id)}
-            <option value={t.id}>{t.label}</option>
+            <option value={t.id}>{t.label}{t.id === DEFAULT_THEME ? '（既定）' : ''}</option>
           {/each}
+          <option value={AUTO_THEME}>OS に合わせる（ライト / ダーク）</option>
         </select>
       </label>
       <div class="theme-preview" style:background={preview.background} style:color={preview.foreground} aria-hidden="true">
